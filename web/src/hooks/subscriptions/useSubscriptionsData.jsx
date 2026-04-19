@@ -38,6 +38,8 @@ export const useSubscriptionsData = () => {
   const [showEdit, setShowEdit] = useState(false);
   const [editingPlan, setEditingPlan] = useState(null);
   const [sheetPlacement, setSheetPlacement] = useState('left'); // 'left' | 'right'
+  const [showRedemptions, setShowRedemptions] = useState(false);
+  const [redemptionPlan, setRedemptionPlan] = useState(null);
 
   // Load subscription plans
   const loadPlans = async () => {
@@ -118,6 +120,16 @@ export const useSubscriptionsData = () => {
     setShowEdit(true);
   };
 
+  const closeRedemptions = () => {
+    setShowRedemptions(false);
+    setRedemptionPlan(null);
+  };
+
+  const openRedemptions = (planRecord) => {
+    setRedemptionPlan(planRecord);
+    setShowRedemptions(true);
+  };
+
   // Initialize data on component mount
   useEffect(() => {
     loadPlans();
@@ -139,6 +151,8 @@ export const useSubscriptionsData = () => {
     showEdit,
     editingPlan,
     sheetPlacement,
+    showRedemptions,
+    redemptionPlan,
     setShowEdit,
     setEditingPlan,
 
@@ -159,6 +173,8 @@ export const useSubscriptionsData = () => {
     closeEdit,
     openCreate,
     openEdit,
+    closeRedemptions,
+    openRedemptions,
 
     // Translation
     t,

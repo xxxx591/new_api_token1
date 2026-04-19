@@ -23,6 +23,7 @@ import {
   Button,
   Card,
   Divider,
+  Modal,
   Select,
   Skeleton,
   Space,
@@ -41,14 +42,12 @@ import {
 
 const { Text } = Typography;
 
-// 过滤易支付方式
 function getEpayMethods(payMethods = []) {
   return (payMethods || []).filter(
     (m) => m?.type && m.type !== 'stripe' && m.type !== 'creem',
   );
 }
 
-// 提交易支付表单
 function submitEpayForm({ url, params }) {
   const form = document.createElement('form');
   form.action = url;
@@ -89,6 +88,7 @@ const SubscriptionPlansCard = ({
   const [paying, setPaying] = useState(false);
   const [selectedEpayMethod, setSelectedEpayMethod] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [resettingSubscriptionId, setResettingSubscriptionId] = useState(null);
 
   const epayMethods = useMemo(() => getEpayMethods(payMethods), [payMethods]);
 
@@ -134,7 +134,7 @@ const SubscriptionPlansCard = ({
             : res.data?.message || t('支付失败');
         showError(errorMsg);
       }
-    } catch (e) {
+    } catch (error) {
       showError(t('支付请求失败'));
     } finally {
       setPaying(false);
@@ -162,7 +162,7 @@ const SubscriptionPlansCard = ({
             : res.data?.message || t('支付失败');
         showError(errorMsg);
       }
-    } catch (e) {
+    } catch (error) {
       showError(t('支付请求失败'));
     } finally {
       setPaying(false);
@@ -191,14 +191,13 @@ const SubscriptionPlansCard = ({
             : res.data?.message || t('支付失败');
         showError(errorMsg);
       }
-    } catch (e) {
+    } catch (error) {
       showError(t('支付请求失败'));
     } finally {
       setPaying(false);
     }
   };
 
-  // 当前订阅信息 - 支持多个订阅
   const hasActiveSubscription = activeSubscriptions.length > 0;
   const hasAnySubscription = allSubscriptions.length > 0;
   const disableSubscriptionPreference = !hasActiveSubscription;
@@ -210,7 +209,9 @@ const SubscriptionPlansCard = ({
       ? 'wallet_first'
       : billingPreference;
   const subscriptionPreferenceLabel =
-    billingPreference === 'subscription_only' ? t('仅用订阅') : t('优先订阅');
+    billingPreference === 'subscription_only'
+      ? t('仅用订阅')
+      : t('优先订阅');
 
   const planPurchaseCountMap = useMemo(() => {
     const map = new Map();
@@ -232,10 +233,49 @@ const SubscriptionPlansCard = ({
     return map;
   }, [plans]);
 
+  const planMap = useMemo(() => {
+    const map = new Map();
+    (plans || []).forEach((p) => {
+      const plan = p?.plan;
+      if (!plan?.id) return;
+      map.set(plan.id, plan);
+    });
+    return map;
+  }, [plans]);
+
   const getPlanPurchaseCount = (planId) =>
     planPurchaseCountMap.get(planId) || 0;
 
-  // 计算单个订阅的剩余天数
+  const handleManualReset = (subscription) => {
+    const plan = planMap.get(subscription?.plan_id);
+    if (!plan || plan?.quota_reset_period === 'never') {
+      return;
+    }
+    Modal.confirm({
+      title: t('确认手动重置'),
+      content: t('将消耗一个重置周期并立即恢复本周期额度。是否继续？'),
+      centered: true,
+      onOk: async () => {
+        setResettingSubscriptionId(subscription.id);
+        try {
+          const res = await API.post(
+            `/api/subscription/self/${subscription.id}/reset`,
+          );
+          if (res.data?.success) {
+            showSuccess(t('手动重置成功'));
+            await reloadSubscriptionSelf?.();
+          } else {
+            showError(res.data?.message || t('手动重置失败'));
+          }
+        } catch (error) {
+          showError(t('请求失败'));
+        } finally {
+          setResettingSubscriptionId(null);
+        }
+      },
+    });
+  };
+
   const getRemainingDays = (sub) => {
     if (!sub?.subscription?.end_time) return 0;
     const now = Date.now() / 1000;
@@ -243,7 +283,6 @@ const SubscriptionPlansCard = ({
     return Math.max(0, Math.ceil(remaining / 86400));
   };
 
-  // 计算单个订阅的使用进度
   const getUsagePercent = (sub) => {
     const total = Number(sub?.subscription?.amount_total || 0);
     const used = Number(sub?.subscription?.amount_used || 0);
@@ -253,10 +292,8 @@ const SubscriptionPlansCard = ({
 
   const cardContent = (
     <>
-      {/* 卡片头部 */}
       {loading ? (
         <div className='space-y-4'>
-          {/* 我的订阅骨架屏 */}
           <Card className='!rounded-xl w-full' bodyStyle={{ padding: '12px' }}>
             <div className='flex items-center justify-between mb-3'>
               <Skeleton.Title active style={{ width: 100, height: 20 }} />
@@ -266,7 +303,6 @@ const SubscriptionPlansCard = ({
               <Skeleton.Paragraph active rows={2} />
             </div>
           </Card>
-          {/* 套餐列表骨架屏 */}
           <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-5 w-full px-1'>
             {[1, 2, 3].map((i) => (
               <Card
@@ -301,7 +337,6 @@ const SubscriptionPlansCard = ({
         </div>
       ) : (
         <Space vertical style={{ width: '100%' }} spacing={8}>
-          {/* 当前订阅状态 */}
           <Card className='!rounded-xl w-full' bodyStyle={{ padding: '12px' }}>
             <div className='flex items-center justify-between mb-2 gap-3'>
               <div className='flex items-center gap-2 flex-1 min-w-0'>
@@ -388,7 +423,9 @@ const SubscriptionPlansCard = ({
                         ? Math.max(0, totalAmount - usedAmount)
                         : 0;
                     const planTitle =
-                      planTitleMap.get(subscription?.plan_id) || '';
+                      planTitleMap.get(subscription?.plan_id) ||
+                      sub?.plan?.title ||
+                      '';
                     const remainDays = getRemainingDays(sub);
                     const usagePercent = getUsagePercent(sub);
                     const now = Date.now() / 1000;
@@ -396,15 +433,20 @@ const SubscriptionPlansCard = ({
                     const isCancelled = subscription?.status === 'cancelled';
                     const isActive =
                       subscription?.status === 'active' && !isExpired;
+                    const subscriptionPlan =
+                      planMap.get(subscription?.plan_id) || sub?.plan;
+                    const canManualReset =
+                      isActive &&
+                      subscriptionPlan &&
+                      subscriptionPlan?.quota_reset_period !== 'never';
 
                     return (
                       <div key={subscription?.id || subIndex}>
-                        {/* 订阅概要 */}
                         <div className='flex items-center justify-between text-xs mb-2'>
                           <div className='flex items-center gap-2'>
                             <span className='font-medium'>
                               {planTitle
-                                ? `${planTitle} · ${t('订阅')} #${subscription?.id}`
+                                ? `${planTitle} / ${t('订阅')} #${subscription?.id}`
                                 : `${t('订阅')} #${subscription?.id}`}
                             </span>
                             {isActive ? (
@@ -454,11 +496,11 @@ const SubscriptionPlansCard = ({
                           {t('总额度')}:{' '}
                           {totalAmount > 0 ? (
                             <Tooltip
-                              content={`${t('原生额度')}：${usedAmount}/${totalAmount} · ${t('剩余')} ${remainAmount}`}
+                              content={`${t('原生额度')}: ${usedAmount}/${totalAmount} / ${t('剩余')} ${remainAmount}`}
                             >
                               <span>
                                 {renderQuota(usedAmount)}/
-                                {renderQuota(totalAmount)} · {t('剩余')}{' '}
+                                {renderQuota(totalAmount)} / {t('剩余')}{' '}
                                 {renderQuota(remainAmount)}
                               </span>
                             </Tooltip>
@@ -471,6 +513,21 @@ const SubscriptionPlansCard = ({
                             </span>
                           )}
                         </div>
+                        {canManualReset && (
+                          <div className='mb-2'>
+                            <Button
+                              size='small'
+                              theme='light'
+                              type='primary'
+                              loading={
+                                resettingSubscriptionId === subscription?.id
+                              }
+                              onClick={() => handleManualReset(subscription)}
+                            >
+                              {t('手动重置')}
+                            </Button>
+                          </div>
+                        )}
                         {!isLast && <Divider margin={12} />}
                       </div>
                     );
@@ -484,7 +541,6 @@ const SubscriptionPlansCard = ({
             )}
           </Card>
 
-          {/* 可购买套餐 - 标准定价卡片 */}
           {plans.length > 0 ? (
             <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-5 w-full px-1'>
               {plans.map((p, index) => {
@@ -518,7 +574,7 @@ const SubscriptionPlansCard = ({
                   totalAmount > 0
                     ? {
                         label: totalLabel,
-                        tooltip: `${t('原生额度')}：${totalAmount}`,
+                        tooltip: `${t('原生额度')}: ${totalAmount}`,
                       }
                     : { label: totalLabel },
                   limitLabel ? { label: limitLabel } : null,
@@ -534,7 +590,6 @@ const SubscriptionPlansCard = ({
                     bodyStyle={{ padding: 0 }}
                   >
                     <div className='p-4 h-full flex flex-col'>
-                      {/* 推荐标签 */}
                       {isPopular && (
                         <div className='mb-2'>
                           <Tag color='purple' shape='circle' size='small'>
@@ -543,7 +598,7 @@ const SubscriptionPlansCard = ({
                           </Tag>
                         </div>
                       )}
-                      {/* 套餐名称 */}
+
                       <div className='mb-3'>
                         <Typography.Title
                           heading={5}
@@ -564,7 +619,6 @@ const SubscriptionPlansCard = ({
                         )}
                       </div>
 
-                      {/* 价格区域 */}
                       <div className='py-2'>
                         <div className='flex items-baseline justify-start'>
                           <span className='text-xl font-bold text-purple-600'>
@@ -576,7 +630,6 @@ const SubscriptionPlansCard = ({
                         </div>
                       </div>
 
-                      {/* 套餐权益描述 */}
                       <div className='flex flex-col items-start gap-1 pb-2'>
                         {planBenefits.map((item) => {
                           const content = (
@@ -607,8 +660,6 @@ const SubscriptionPlansCard = ({
 
                       <div className='mt-auto'>
                         <Divider margin={12} />
-
-                        {/* 购买按钮 */}
                         {(() => {
                           const count = getPlanPurchaseCount(p?.plan?.id);
                           const reached = limit > 0 && count >= limit;
@@ -660,7 +711,6 @@ const SubscriptionPlansCard = ({
         <div className='space-y-3'>{cardContent}</div>
       )}
 
-      {/* 购买确认弹窗 */}
       <SubscriptionPurchaseModal
         t={t}
         visible={open}

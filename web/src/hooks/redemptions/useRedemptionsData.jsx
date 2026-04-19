@@ -1,4 +1,4 @@
-/*
+﻿/*
 Copyright (C) 2025 QuantumNous
 
 This program is free software: you can redistribute it and/or modify
@@ -17,8 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { useState, useEffect } from 'react';
-import { API, showError, showSuccess, copy } from '../../helpers';
+import { useEffect, useState } from 'react';
+import {
+  API,
+  copy,
+  downloadTextAsFile,
+  showError,
+  showSuccess,
+} from '../../helpers';
 import { ITEMS_PER_PAGE } from '../../constants';
 import {
   REDEMPTION_ACTIONS,
@@ -31,7 +37,6 @@ import { useTableCompactMode } from '../common/useTableCompactMode';
 export const useRedemptionsData = () => {
   const { t } = useTranslation();
 
-  // Basic state
   const [redemptions, setRedemptions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -40,59 +45,68 @@ export const useRedemptionsData = () => {
   const [tokenCount, setTokenCount] = useState(0);
   const [selectedKeys, setSelectedKeys] = useState([]);
 
-  // Edit state
   const [editingRedemption, setEditingRedemption] = useState({
     id: undefined,
   });
   const [showEdit, setShowEdit] = useState(false);
 
-  // Form API
   const [formApi, setFormApi] = useState(null);
-
-  // UI state
   const [compactMode, setCompactMode] = useTableCompactMode('redemptions');
 
-  // Form state
   const formInitValues = {
     searchKeyword: '',
+    redeemType: '',
+    statusFilter: '',
   };
 
-  // Get form values
   const getFormValues = () => {
     const formValues = formApi ? formApi.getValues() : {};
     return {
       searchKeyword: formValues.searchKeyword || '',
+      redeemType: formValues.redeemType || '',
+      statusFilter: formValues.statusFilter || '',
     };
   };
 
-  // Set redemption data format
-  const setRedemptionFormat = (redemptions) => {
-    setRedemptions(redemptions);
+  const setRedemptionFormat = (items) => {
+    setRedemptions(items);
   };
 
-  // Load redemption list
-  const loadRedemptions = async (page = 1, pageSize) => {
+  const buildListUrl = (page = 1, currentPageSize = pageSize) => {
+    const { redeemType, statusFilter } = getFormValues();
+    return `/api/redemption/?p=${page}&page_size=${currentPageSize}&redeem_type=${encodeURIComponent(
+      redeemType,
+    )}&status=${encodeURIComponent(statusFilter)}`;
+  };
+
+  const buildSearchUrl = () => {
+    const { searchKeyword, redeemType, statusFilter } = getFormValues();
+    return `/api/redemption/search?keyword=${encodeURIComponent(
+      searchKeyword,
+    )}&redeem_type=${encodeURIComponent(
+      redeemType,
+    )}&status=${encodeURIComponent(statusFilter)}&p=1&page_size=${pageSize}`;
+  };
+
+  const loadRedemptions = async (page = 1, currentPageSize = pageSize) => {
     setLoading(true);
     try {
-      const res = await API.get(
-        `/api/redemption/?p=${page}&page_size=${pageSize}`,
-      );
+      const res = await API.get(buildListUrl(page, currentPageSize));
       const { success, message, data } = res.data;
       if (success) {
-        const newPageData = data.items;
         setActivePage(data.page <= 0 ? 1 : data.page);
         setTokenCount(data.total);
-        setRedemptionFormat(newPageData);
+        setRedemptionFormat(data.items || []);
       } else {
         showError(message);
       }
     } catch (error) {
       showError(error.message);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  // Search redemption codes
   const searchRedemptions = async () => {
     const { searchKeyword } = getFormValues();
     if (searchKeyword === '') {
@@ -102,25 +116,22 @@ export const useRedemptionsData = () => {
 
     setSearching(true);
     try {
-      const res = await API.get(
-        `/api/redemption/search?keyword=${searchKeyword}&p=1&page_size=${pageSize}`,
-      );
+      const res = await API.get(buildSearchUrl());
       const { success, message, data } = res.data;
       if (success) {
-        const newPageData = data.items;
         setActivePage(data.page || 1);
         setTokenCount(data.total);
-        setRedemptionFormat(newPageData);
+        setRedemptionFormat(data.items || []);
       } else {
         showError(message);
       }
     } catch (error) {
       showError(error.message);
+    } finally {
+      setSearching(false);
     }
-    setSearching(false);
   };
 
-  // Manage redemption codes (CRUD operations)
   const manageRedemption = async (id, action, record) => {
     setLoading(true);
     let data = { id };
@@ -146,22 +157,21 @@ export const useRedemptionsData = () => {
       const { success, message } = res.data;
       if (success) {
         showSuccess(t('操作成功完成！'));
-        let redemption = res.data.data;
-        let newRedemptions = [...redemptions];
-        if (action !== REDEMPTION_ACTIONS.DELETE) {
-          record.status = redemption.status;
+        const next = [...redemptions];
+        if (action !== REDEMPTION_ACTIONS.DELETE && record) {
+          record.status = res.data.data?.status;
         }
-        setRedemptions(newRedemptions);
+        setRedemptions(next);
       } else {
         showError(message);
       }
     } catch (error) {
       showError(error.message);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  // Refresh data
   const refresh = async (page = activePage) => {
     const { searchKeyword } = getFormValues();
     if (searchKeyword === '') {
@@ -171,7 +181,6 @@ export const useRedemptionsData = () => {
     }
   };
 
-  // Handle page change
   const handlePageChange = (page) => {
     setActivePage(page);
     const { searchKeyword } = getFormValues();
@@ -182,7 +191,6 @@ export const useRedemptionsData = () => {
     }
   };
 
-  // Handle page size change
   const handlePageSizeChange = (size) => {
     setPageSize(size);
     setActivePage(1);
@@ -194,38 +202,30 @@ export const useRedemptionsData = () => {
     }
   };
 
-  // Row selection configuration
   const rowSelection = {
-    onSelect: (record, selected) => {},
-    onSelectAll: (selected, selectedRows) => {},
-    onChange: (selectedRowKeys, selectedRows) => {
+    onSelect: () => {},
+    onSelectAll: () => {},
+    onChange: (_, selectedRows) => {
       setSelectedKeys(selectedRows);
     },
   };
 
-  // Row style handling - using isExpired function
-  const handleRow = (record, index) => {
-    // Local isExpired function
-    const isExpired = (rec) => {
-      return (
-        rec.status === REDEMPTION_STATUS.UNUSED &&
-        rec.expired_time !== 0 &&
-        rec.expired_time < Math.floor(Date.now() / 1000)
-      );
-    };
+  const handleRow = (record) => {
+    const isExpired =
+      record.status === REDEMPTION_STATUS.UNUSED &&
+      record.expired_time !== 0 &&
+      record.expired_time < Math.floor(Date.now() / 1000);
 
-    if (record.status !== REDEMPTION_STATUS.UNUSED || isExpired(record)) {
+    if (record.status !== REDEMPTION_STATUS.UNUSED || isExpired) {
       return {
         style: {
           background: 'var(--semi-color-disabled-border)',
         },
       };
-    } else {
-      return {};
     }
+    return {};
   };
 
-  // Copy text
   const copyText = async (text) => {
     if (await copy(text)) {
       showSuccess('已复制到剪贴板！');
@@ -238,21 +238,39 @@ export const useRedemptionsData = () => {
     }
   };
 
-  // Batch copy redemption codes
+  const buildSelectedRedemptionText = () => {
+    let text = '';
+    for (let i = 0; i < selectedKeys.length; i++) {
+      text += `${selectedKeys[i].name}    ${selectedKeys[i].key}\n`;
+    }
+    return text;
+  };
+
   const batchCopyRedemptions = async () => {
     if (selectedKeys.length === 0) {
       showError(t('请至少选择一个兑换码！'));
       return;
     }
-
-    let keys = '';
-    for (let i = 0; i < selectedKeys.length; i++) {
-      keys += selectedKeys[i].name + '    ' + selectedKeys[i].key + '\n';
-    }
-    await copyText(keys);
+    await copyText(buildSelectedRedemptionText());
   };
 
-  // Batch delete redemption codes (clear invalid)
+  const batchExportRedemptions = () => {
+    if (selectedKeys.length === 0) {
+      showError(t('请至少选择一个兑换码！'));
+      return;
+    }
+    const timestamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+      .replace('T', '_')
+      .slice(0, 19);
+    downloadTextAsFile(
+      buildSelectedRedemptionText(),
+      `redemptions_${timestamp}.txt`,
+    );
+    showSuccess(t('导出'));
+  };
+
   const batchDeleteRedemptions = async () => {
     Modal.confirm({
       title: t('确定清除所有失效兑换码？'),
@@ -272,7 +290,6 @@ export const useRedemptionsData = () => {
     });
   };
 
-  // Close edit modal
   const closeEdit = () => {
     setShowEdit(false);
     setTimeout(() => {
@@ -282,29 +299,24 @@ export const useRedemptionsData = () => {
     }, 500);
   };
 
-  // Remove record (for UI update after deletion)
   const removeRecord = (key) => {
-    let newDataSource = [...redemptions];
+    const next = [...redemptions];
     if (key != null) {
-      let idx = newDataSource.findIndex((data) => data.key === key);
+      const idx = next.findIndex((data) => data.key === key);
       if (idx > -1) {
-        newDataSource.splice(idx, 1);
-        setRedemptions(newDataSource);
+        next.splice(idx, 1);
+        setRedemptions(next);
       }
     }
   };
 
-  // Initialize data loading
   useEffect(() => {
-    loadRedemptions(1, pageSize)
-      .then()
-      .catch((reason) => {
-        showError(reason);
-      });
+    loadRedemptions(1, pageSize).catch((reason) => {
+      showError(reason);
+    });
   }, [pageSize]);
 
   return {
-    // Data state
     redemptions,
     loading,
     searching,
@@ -313,19 +325,15 @@ export const useRedemptionsData = () => {
     tokenCount,
     selectedKeys,
 
-    // Edit state
     editingRedemption,
     showEdit,
 
-    // Form state
     formApi,
     formInitValues,
 
-    // UI state
     compactMode,
     setCompactMode,
 
-    // Data operations
     loadRedemptions,
     searchRedemptions,
     manageRedemption,
@@ -333,7 +341,6 @@ export const useRedemptionsData = () => {
     copyText,
     removeRecord,
 
-    // State updates
     setActivePage,
     setPageSize,
     setSelectedKeys,
@@ -342,7 +349,6 @@ export const useRedemptionsData = () => {
     setFormApi,
     setLoading,
 
-    // Event handlers
     handlePageChange,
     handlePageSizeChange,
     rowSelection,
@@ -350,11 +356,10 @@ export const useRedemptionsData = () => {
     closeEdit,
     getFormValues,
 
-    // Batch operations
     batchCopyRedemptions,
+    batchExportRedemptions,
     batchDeleteRedemptions,
 
-    // Translation function
     t,
   };
 };

@@ -32,6 +32,7 @@ const SubscriptionsTable = (subscriptionsData) => {
     loading,
     compactMode,
     openEdit,
+    openRedemptions,
     setPlanEnabled,
     t,
     enableEpay,
@@ -41,10 +42,11 @@ const SubscriptionsTable = (subscriptionsData) => {
     return getSubscriptionsColumns({
       t,
       openEdit,
+      openRedemptions,
       setPlanEnabled,
       enableEpay,
     });
-  }, [t, openEdit, setPlanEnabled, enableEpay]);
+  }, [t, openEdit, openRedemptions, setPlanEnabled, enableEpay]);
 
   const tableColumns = useMemo(() => {
     return compactMode

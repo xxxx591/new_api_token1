@@ -42,9 +42,11 @@ func TestMain(m *testing.M) {
 		&AdminActionLog{},
 		&Channel{},
 		&TopUp{},
+		&Redemption{},
 		&SubscriptionPlan{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
+		&SubscriptionGrantRecord{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -63,9 +65,11 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM admin_action_logs")
 		DB.Exec("DELETE FROM channels")
 		DB.Exec("DELETE FROM top_ups")
+		DB.Exec("DELETE FROM redemptions")
 		DB.Exec("DELETE FROM subscription_orders")
 		DB.Exec("DELETE FROM subscription_plans")
 		DB.Exec("DELETE FROM user_subscriptions")
+		DB.Exec("DELETE FROM subscription_grant_records")
 	})
 }
 

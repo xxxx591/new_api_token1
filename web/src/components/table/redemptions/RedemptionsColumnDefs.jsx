@@ -1,4 +1,4 @@
-/*
+﻿/*
 Copyright (C) 2025 QuantumNous
 
 This program is free software: you can redistribute it and/or modify
@@ -27,9 +27,6 @@ import {
   REDEMPTION_ACTIONS,
 } from '../../../constants/redemption.constants';
 
-/**
- * Check if redemption code is expired
- */
 export const isExpired = (record) => {
   return (
     record.status === REDEMPTION_STATUS.UNUSED &&
@@ -38,16 +35,10 @@ export const isExpired = (record) => {
   );
 };
 
-/**
- * Render timestamp
- */
 const renderTimestamp = (timestamp) => {
   return <>{timestamp2string(timestamp)}</>;
 };
 
-/**
- * Render redemption code status
- */
 const renderStatus = (status, record, t) => {
   if (isExpired(record)) {
     return (
@@ -73,18 +64,27 @@ const renderStatus = (status, record, t) => {
   );
 };
 
-/**
- * Get redemption code table column definitions
- */
+const renderRedeemType = (redeemType, t) => {
+  if (redeemType === 'subscription') {
+    return (
+      <Tag color='blue' shape='circle'>
+        {t('订阅套餐')}
+      </Tag>
+    );
+  }
+  return (
+    <Tag color='green' shape='circle'>
+      {t('额度充值')}
+    </Tag>
+  );
+};
+
 export const getRedemptionsColumns = ({
   t,
   manageRedemption,
   copyText,
   setEditingRedemption,
   setShowEdit,
-  refresh,
-  redemptions,
-  activePage,
   showDeleteRedemptionModal,
 }) => {
   return [
@@ -105,13 +105,24 @@ export const getRedemptionsColumns = ({
       },
     },
     {
+      title: t('类型'),
+      dataIndex: 'redeem_type',
+      key: 'redeem_type',
+      render: (text) => {
+        return <div>{renderRedeemType(text, t)}</div>;
+      },
+    },
+    {
       title: t('额度'),
       dataIndex: 'quota',
-      render: (text) => {
+      render: (text, record) => {
+        if (record.redeem_type === 'subscription') {
+          return <div>-</div>;
+        }
         return (
           <div>
             <Tag color='grey' shape='circle'>
-              {renderQuota(parseInt(text))}
+              {renderQuota(parseInt(text, 10))}
             </Tag>
           </div>
         );
@@ -132,10 +143,10 @@ export const getRedemptionsColumns = ({
       },
     },
     {
-      title: t('兑换人ID'),
+      title: t('兑换用户ID'),
       dataIndex: 'used_user_id',
       render: (text) => {
-        return <div>{text === 0 ? t('无') : text}</div>;
+        return <div>{text === 0 ? '-' : text}</div>;
       },
     },
     {
@@ -143,8 +154,7 @@ export const getRedemptionsColumns = ({
       dataIndex: 'operate',
       fixed: 'right',
       width: 205,
-      render: (text, record) => {
-        // Create dropdown menu items for more operations
+      render: (_, record) => {
         const moreMenuItems = [
           {
             node: 'item',
@@ -179,11 +189,7 @@ export const getRedemptionsColumns = ({
 
         return (
           <Space>
-            <Popover
-              content={record.key}
-              style={{ padding: 20 }}
-              position='top'
-            >
+            <Popover content={record.key} style={{ padding: 20 }} position='top'>
               <Button type='tertiary' size='small'>
                 {t('查看')}
               </Button>
@@ -207,11 +213,7 @@ export const getRedemptionsColumns = ({
             >
               {t('编辑')}
             </Button>
-            <Dropdown
-              trigger='click'
-              position='bottomRight'
-              menu={moreMenuItems}
-            >
+            <Dropdown trigger='click' position='bottomRight' menu={moreMenuItems}>
               <Button type='tertiary' size='small' icon={<IconMore />} />
             </Dropdown>
           </Space>

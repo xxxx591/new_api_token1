@@ -86,6 +86,28 @@ func UpdateSubscriptionPreference(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"billing_preference": pref})
 }
 
+func ResetSubscriptionSelf(c *gin.Context) {
+	userId := c.GetInt("id")
+	subscriptionId, _ := strconv.Atoi(c.Param("id"))
+	if subscriptionId <= 0 {
+		common.ApiErrorMsg(c, "无效的订阅ID")
+		return
+	}
+	result, err := model.ManualResetUserSubscription(userId, subscriptionId)
+	if err != nil {
+		switch err {
+		case model.ErrSubscriptionManualResetNotAllow:
+			common.ApiErrorMsg(c, "当前订阅不支持手动重置")
+		case model.ErrSubscriptionManualResetTooShort:
+			common.ApiErrorMsg(c, "剩余有效期不足一个重置周期，无法手动重置")
+		default:
+			common.ApiError(c, err)
+		}
+		return
+	}
+	common.ApiSuccess(c, result)
+}
+
 // ---- Admin APIs ----
 
 func AdminListSubscriptionPlans(c *gin.Context) {
@@ -295,6 +317,151 @@ func AdminBindSubscription(c *gin.Context) {
 	}
 	if msg != "" {
 		common.ApiSuccess(c, gin.H{"message": msg})
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
+type AdminCreateSubscriptionRedemptionsRequest struct {
+	Name        string `json:"name"`
+	Count       int    `json:"count"`
+	ExpiredTime int64  `json:"expired_time"`
+}
+
+type AdminUpdateSubscriptionRedemptionRequest struct {
+	Name        string `json:"name"`
+	Status      int    `json:"status"`
+	ExpiredTime int64  `json:"expired_time"`
+}
+
+func AdminListSubscriptionPlanRedemptions(c *gin.Context) {
+	planId, _ := strconv.Atoi(c.Param("id"))
+	if planId <= 0 {
+		common.ApiErrorMsg(c, "无效的套餐ID")
+		return
+	}
+	if _, err := model.GetSubscriptionPlanById(planId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	var redemptions []model.Redemption
+	if err := model.DB.
+		Where("redeem_type = ? AND subscription_plan_id = ?", model.RedemptionTypeSubscription, planId).
+		Order("id desc").
+		Find(&redemptions).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, redemptions)
+}
+
+func AdminCreateSubscriptionPlanRedemptions(c *gin.Context) {
+	planId, _ := strconv.Atoi(c.Param("id"))
+	if planId <= 0 {
+		common.ApiErrorMsg(c, "无效的套餐ID")
+		return
+	}
+	plan, err := model.GetSubscriptionPlanById(planId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	var req AdminCreateSubscriptionRedemptionsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		req.Name = plan.Title
+	}
+	if len([]rune(req.Name)) == 0 || len([]rune(req.Name)) > 20 {
+		common.ApiErrorMsg(c, "兑换码名称长度必须在1-20之间")
+		return
+	}
+	if req.Count <= 0 || req.Count > 100 {
+		common.ApiErrorMsg(c, "兑换码个数必须在1-100之间")
+		return
+	}
+	if valid, msg := validateExpiredTime(c, req.ExpiredTime); !valid {
+		common.ApiErrorMsg(c, msg)
+		return
+	}
+
+	keys := make([]string, 0, req.Count)
+	for i := 0; i < req.Count; i++ {
+		redemption := &model.Redemption{
+			UserId:             c.GetInt("id"),
+			Key:                common.GetUUID(),
+			Status:             common.RedemptionCodeStatusEnabled,
+			Name:               req.Name,
+			RedeemType:         model.RedemptionTypeSubscription,
+			SubscriptionPlanId: planId,
+			CreatedTime:        common.GetTimestamp(),
+			ExpiredTime:        req.ExpiredTime,
+		}
+		if err := redemption.Insert(); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		keys = append(keys, redemption.Key)
+	}
+	common.ApiSuccess(c, keys)
+}
+
+func AdminUpdateSubscriptionRedemption(c *gin.Context) {
+	redemptionId, _ := strconv.Atoi(c.Param("id"))
+	if redemptionId <= 0 {
+		common.ApiErrorMsg(c, "无效的兑换码ID")
+		return
+	}
+	var req AdminUpdateSubscriptionRedemptionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorMsg(c, "参数错误")
+		return
+	}
+	redemption, err := model.GetRedemptionById(redemptionId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if redemption.RedeemType != model.RedemptionTypeSubscription {
+		common.ApiErrorMsg(c, "该兑换码不是套餐兑换码")
+		return
+	}
+	if valid, msg := validateExpiredTime(c, req.ExpiredTime); !valid {
+		common.ApiErrorMsg(c, msg)
+		return
+	}
+	if strings.TrimSpace(req.Name) != "" {
+		redemption.Name = strings.TrimSpace(req.Name)
+	}
+	redemption.Status = req.Status
+	redemption.ExpiredTime = req.ExpiredTime
+	if err := redemption.Update(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, redemption)
+}
+
+func AdminDeleteSubscriptionRedemption(c *gin.Context) {
+	redemptionId, _ := strconv.Atoi(c.Param("id"))
+	if redemptionId <= 0 {
+		common.ApiErrorMsg(c, "无效的兑换码ID")
+		return
+	}
+	redemption, err := model.GetRedemptionById(redemptionId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if redemption.RedeemType != model.RedemptionTypeSubscription {
+		common.ApiErrorMsg(c, "该兑换码不是套餐兑换码")
+		return
+	}
+	if err := redemption.Delete(); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	common.ApiSuccess(c, nil)

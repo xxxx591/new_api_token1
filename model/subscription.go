@@ -32,6 +32,15 @@ const (
 	SubscriptionResetCustom  = "custom"
 )
 
+const (
+	SubscriptionGrantActionCreate = "create"
+	SubscriptionGrantActionExtend = "extend"
+
+	SubscriptionGrantSourceOrder      = "order"
+	SubscriptionGrantSourceAdmin      = "admin"
+	SubscriptionGrantSourceRedemption = "redemption"
+)
+
 var (
 	ErrSubscriptionOrderNotFound      = errors.New("subscription order not found")
 	ErrSubscriptionOrderStatusInvalid = errors.New("subscription order status invalid")
@@ -254,6 +263,18 @@ type UserSubscription struct {
 	UpdatedAt int64 `json:"updated_at" gorm:"bigint"`
 }
 
+type SubscriptionGrantRecord struct {
+	Id                 int    `json:"id"`
+	UserId             int    `json:"user_id" gorm:"index;index:idx_user_plan_source,priority:1"`
+	PlanId             int    `json:"plan_id" gorm:"index;index:idx_user_plan_source,priority:2"`
+	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index"`
+	Source             string `json:"source" gorm:"type:varchar(32);index;index:idx_user_plan_source,priority:3"`
+	GrantAction        string `json:"grant_action" gorm:"type:varchar(32);default:''"`
+	ReferenceId        string `json:"reference_id" gorm:"type:varchar(255);default:'';index"`
+	CreatedAt          int64  `json:"created_at" gorm:"bigint"`
+	UpdatedAt          int64  `json:"updated_at" gorm:"bigint"`
+}
+
 func (s *UserSubscription) BeforeCreate(tx *gorm.DB) error {
 	now := common.GetTimestamp()
 	s.CreatedAt = now
@@ -266,8 +287,21 @@ func (s *UserSubscription) BeforeUpdate(tx *gorm.DB) error {
 	return nil
 }
 
+func (r *SubscriptionGrantRecord) BeforeCreate(tx *gorm.DB) error {
+	now := common.GetTimestamp()
+	r.CreatedAt = now
+	r.UpdatedAt = now
+	return nil
+}
+
+func (r *SubscriptionGrantRecord) BeforeUpdate(tx *gorm.DB) error {
+	r.UpdatedAt = common.GetTimestamp()
+	return nil
+}
+
 type SubscriptionSummary struct {
 	Subscription *UserSubscription `json:"subscription"`
+	Plan         *SubscriptionPlan `json:"plan,omitempty"`
 }
 
 func calcPlanEndTime(start time.Time, plan *SubscriptionPlan) (int64, error) {
@@ -293,6 +327,27 @@ func calcPlanEndTime(start time.Time, plan *SubscriptionPlan) (int64, error) {
 		return start.Add(time.Duration(plan.CustomSeconds) * time.Second).Unix(), nil
 	default:
 		return 0, fmt.Errorf("invalid duration_unit: %s", plan.DurationUnit)
+	}
+}
+
+func addResetPeriod(base time.Time, plan *SubscriptionPlan, direction int) (time.Time, error) {
+	if plan == nil {
+		return time.Time{}, errors.New("plan is nil")
+	}
+	switch NormalizeResetPeriod(plan.QuotaResetPeriod) {
+	case SubscriptionResetDaily:
+		return base.AddDate(0, 0, direction), nil
+	case SubscriptionResetWeekly:
+		return base.AddDate(0, 0, 7*direction), nil
+	case SubscriptionResetMonthly:
+		return base.AddDate(0, direction, 0), nil
+	case SubscriptionResetCustom:
+		if plan.QuotaResetCustomSeconds <= 0 {
+			return time.Time{}, errors.New("quota_reset_custom_seconds must be > 0")
+		}
+		return base.Add(time.Duration(direction) * time.Duration(plan.QuotaResetCustomSeconds) * time.Second), nil
+	default:
+		return time.Time{}, ErrSubscriptionManualResetNotAllow
 	}
 }
 
@@ -373,16 +428,82 @@ func getSubscriptionPlanByIdTx(tx *gorm.DB, id int) (*SubscriptionPlan, error) {
 }
 
 func CountUserSubscriptionsByPlan(userId int, planId int) (int64, error) {
+	return countUserSubscriptionGrantsByPlanTx(nil, userId, planId)
+}
+
+func countUserSubscriptionGrantsByPlanTx(tx *gorm.DB, userId int, planId int) (int64, error) {
 	if userId <= 0 || planId <= 0 {
 		return 0, errors.New("invalid userId or planId")
 	}
+	query := DB
+	if tx != nil {
+		query = tx
+	}
 	var count int64
-	if err := DB.Model(&UserSubscription{}).
+	if err := query.Model(&SubscriptionGrantRecord{}).
+		Where("user_id = ? AND plan_id = ?", userId, planId).
+		Count(&count).Error; err != nil {
+		return 0, err
+	}
+	if count > 0 {
+		return count, nil
+	}
+	if err := query.Model(&UserSubscription{}).
 		Where("user_id = ? AND plan_id = ?", userId, planId).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
 	return count, nil
+}
+
+func createSubscriptionGrantRecordTx(tx *gorm.DB, userId int, planId int, userSubscriptionId int, source string, grantAction string, referenceId string) error {
+	if tx == nil {
+		return errors.New("tx is nil")
+	}
+	record := &SubscriptionGrantRecord{
+		UserId:             userId,
+		PlanId:             planId,
+		UserSubscriptionId: userSubscriptionId,
+		Source:             source,
+		GrantAction:        grantAction,
+		ReferenceId:        referenceId,
+	}
+	return tx.Create(record).Error
+}
+
+func updateUserBillingPreferenceTx(tx *gorm.DB, userId int, billingPreference string) error {
+	if tx == nil {
+		return errors.New("tx is nil")
+	}
+	if userId <= 0 {
+		return errors.New("invalid userId")
+	}
+	var user User
+	if err := tx.Where("id = ?", userId).First(&user).Error; err != nil {
+		return err
+	}
+	setting := user.GetSetting()
+	setting.BillingPreference = billingPreference
+	user.SetSetting(setting)
+	return tx.Model(&User{}).Where("id = ?", userId).Update("setting", user.Setting).Error
+}
+
+func findActiveUserSubscriptionByPlanTx(tx *gorm.DB, userId int, planId int, now int64) (*UserSubscription, error) {
+	if tx == nil {
+		return nil, errors.New("tx is nil")
+	}
+	var sub UserSubscription
+	result := tx.Where("user_id = ? AND plan_id = ? AND status = ? AND end_time > ?", userId, planId, "active", now).
+		Order("end_time desc, id desc").
+		Limit(1).
+		Find(&sub)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, nil
+	}
+	return &sub, nil
 }
 
 func getUserGroupByIdTx(tx *gorm.DB, userId int) (string, error) {
@@ -445,17 +566,15 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, errors.New("invalid user id")
 	}
 	if plan.MaxPurchasePerUser > 0 {
-		var count int64
-		if err := tx.Model(&UserSubscription{}).
-			Where("user_id = ? AND plan_id = ?", userId, plan.Id).
-			Count(&count).Error; err != nil {
+		count, err := countUserSubscriptionGrantsByPlanTx(tx, userId, plan.Id)
+		if err != nil {
 			return nil, err
 		}
 		if count >= int64(plan.MaxPurchasePerUser) {
 			return nil, errors.New("已达到该套餐购买上限")
 		}
 	}
-	nowUnix := GetDBTimestamp()
+	nowUnix := common.GetTimestamp()
 	now := time.Unix(nowUnix, 0)
 	endUnix, err := calcPlanEndTime(now, plan)
 	if err != nil {
@@ -501,7 +620,147 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if err := tx.Create(sub).Error; err != nil {
 		return nil, err
 	}
+	if err := createSubscriptionGrantRecordTx(tx, userId, plan.Id, sub.Id, source, SubscriptionGrantActionCreate, ""); err != nil {
+		return nil, err
+	}
 	return sub, nil
+}
+
+func GrantSubscriptionFromRedemptionTx(tx *gorm.DB, userId int, plan *SubscriptionPlan) (*UserSubscription, string, error) {
+	if tx == nil {
+		return nil, "", errors.New("tx is nil")
+	}
+	if plan == nil || plan.Id == 0 {
+		return nil, "", errors.New("invalid plan")
+	}
+	if userId <= 0 {
+		return nil, "", errors.New("invalid user id")
+	}
+	if plan.MaxPurchasePerUser > 0 {
+		count, err := countUserSubscriptionGrantsByPlanTx(tx, userId, plan.Id)
+		if err != nil {
+			return nil, "", err
+		}
+		if count >= int64(plan.MaxPurchasePerUser) {
+			return nil, "", errors.New("已达到该套餐购买上限")
+		}
+	}
+
+	nowUnix := common.GetTimestamp()
+	existingSub, err := findActiveUserSubscriptionByPlanTx(tx, userId, plan.Id, nowUnix)
+	if err != nil {
+		return nil, "", err
+	}
+	if existingSub == nil {
+		sub, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, SubscriptionGrantSourceRedemption)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := updateUserBillingPreferenceTx(tx, userId, "subscription_first"); err != nil {
+			return nil, "", err
+		}
+		return sub, SubscriptionGrantActionCreate, nil
+	}
+
+	baseEndTime := time.Unix(existingSub.EndTime, 0)
+	extendedEndUnix, err := calcPlanEndTime(baseEndTime, plan)
+	if err != nil {
+		return nil, "", err
+	}
+
+	updateMap := map[string]interface{}{
+		"end_time":   extendedEndUnix,
+		"updated_at": common.GetTimestamp(),
+	}
+	if NormalizeResetPeriod(plan.QuotaResetPeriod) == SubscriptionResetNever && plan.TotalAmount > 0 {
+		updateMap["amount_total"] = gorm.Expr("amount_total + ?", plan.TotalAmount)
+	}
+
+	if err := tx.Model(&UserSubscription{}).
+		Where("id = ?", existingSub.Id).
+		Updates(updateMap).Error; err != nil {
+		return nil, "", err
+	}
+	if err := createSubscriptionGrantRecordTx(tx, userId, plan.Id, existingSub.Id, SubscriptionGrantSourceRedemption, SubscriptionGrantActionExtend, ""); err != nil {
+		return nil, "", err
+	}
+	if err := updateUserBillingPreferenceTx(tx, userId, "subscription_first"); err != nil {
+		return nil, "", err
+	}
+
+	if err := tx.Where("id = ?", existingSub.Id).First(existingSub).Error; err != nil {
+		return nil, "", err
+	}
+	return existingSub, SubscriptionGrantActionExtend, nil
+}
+
+type ManualResetSubscriptionResult struct {
+	SubscriptionId int   `json:"subscription_id"`
+	EndTime        int64 `json:"end_time"`
+	NextResetTime  int64 `json:"next_reset_time"`
+	AmountUsed     int64 `json:"amount_used"`
+}
+
+func ManualResetUserSubscription(userId int, userSubscriptionId int) (*ManualResetSubscriptionResult, error) {
+	if userId <= 0 || userSubscriptionId <= 0 {
+		return nil, errors.New("invalid userId or userSubscriptionId")
+	}
+	result := &ManualResetSubscriptionResult{}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var sub UserSubscription
+		if err := tx.Set("gorm:query_option", "FOR UPDATE").
+			Where("id = ? AND user_id = ?", userSubscriptionId, userId).
+			First(&sub).Error; err != nil {
+			return err
+		}
+		nowUnix := common.GetTimestamp()
+		if sub.Status != "active" || sub.EndTime <= nowUnix {
+			return ErrSubscriptionManualResetNotAllow
+		}
+		plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
+		if err != nil {
+			return err
+		}
+		if NormalizeResetPeriod(plan.QuotaResetPeriod) == SubscriptionResetNever {
+			return ErrSubscriptionManualResetNotAllow
+		}
+
+		nowTime := time.Unix(nowUnix, 0)
+		minRemainEnd, err := addResetPeriod(nowTime, plan, 1)
+		if err != nil {
+			return err
+		}
+		if sub.EndTime < minRemainEnd.Unix() {
+			return ErrSubscriptionManualResetTooShort
+		}
+
+		newEndTime, err := addResetPeriod(time.Unix(sub.EndTime, 0), plan, -1)
+		if err != nil {
+			return err
+		}
+		nextResetTime := calcNextResetTime(nowTime, plan, newEndTime.Unix())
+		if err := tx.Model(&UserSubscription{}).
+			Where("id = ?", sub.Id).
+			Updates(map[string]interface{}{
+				"end_time":        newEndTime.Unix(),
+				"amount_used":     0,
+				"last_reset_time": nowUnix,
+				"next_reset_time": nextResetTime,
+				"updated_at":      common.GetTimestamp(),
+			}).Error; err != nil {
+			return err
+		}
+
+		result.SubscriptionId = sub.Id
+		result.EndTime = newEndTime.Unix()
+		result.NextResetTime = nextResetTime
+		result.AmountUsed = 0
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // Complete a subscription order (idempotent). Creates a UserSubscription snapshot from the plan.
@@ -712,8 +971,14 @@ func buildSubscriptionSummaries(subs []UserSubscription) []SubscriptionSummary {
 	result := make([]SubscriptionSummary, 0, len(subs))
 	for _, sub := range subs {
 		subCopy := sub
+		var planCopy *SubscriptionPlan
+		if plan, err := getSubscriptionPlanByIdTx(nil, sub.PlanId); err == nil && plan != nil {
+			tmp := *plan
+			planCopy = &tmp
+		}
 		result = append(result, SubscriptionSummary{
 			Subscription: &subCopy,
+			Plan:         planCopy,
 		})
 	}
 	return result

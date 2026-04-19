@@ -24,6 +24,7 @@ import SubscriptionsTable from './SubscriptionsTable';
 import SubscriptionsActions from './SubscriptionsActions';
 import SubscriptionsDescription from './SubscriptionsDescription';
 import AddEditSubscriptionModal from './modals/AddEditSubscriptionModal';
+import SubscriptionRedemptionsModal from './modals/SubscriptionRedemptionsModal';
 import { useSubscriptionsData } from '../../../hooks/subscriptions/useSubscriptionsData';
 import { useIsMobile } from '../../../hooks/common/useIsMobile';
 import { createCardProPagination } from '../../../helpers/utils';
@@ -55,6 +56,13 @@ const SubscriptionsPage = () => {
         editingPlan={editingPlan}
         placement={sheetPlacement}
         refresh={refresh}
+        t={t}
+      />
+      <SubscriptionRedemptionsModal
+        visible={subscriptionsData.showRedemptions}
+        onCancel={subscriptionsData.closeRedemptions}
+        planRecord={subscriptionsData.redemptionPlan}
+        refreshPlans={refresh}
         t={t}
       />
 
@@ -94,9 +102,9 @@ const SubscriptionsPage = () => {
         })}
         t={t}
       >
-        <SubscriptionsTable {...subscriptionsData} enableEpay={enableEpay} />
-      </CardPro>
-    </>
+      <SubscriptionsTable {...subscriptionsData} enableEpay={enableEpay} />
+    </CardPro>
+  </>
   );
 };
 

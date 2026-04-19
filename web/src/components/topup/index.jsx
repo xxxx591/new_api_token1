@@ -159,18 +159,32 @@ const TopUp = () => {
       });
       const { success, message, data } = res.data;
       if (success) {
-        showSuccess(t('兑换成功！'));
-        Modal.success({
-          title: t('兑换成功！'),
-          content: t('成功兑换额度：') + renderQuota(data),
-          centered: true,
-        });
-        if (userState.user) {
-          const updatedUser = {
-            ...userState.user,
-            quota: userState.user.quota + data,
-          };
-          userDispatch({ type: 'login', payload: updatedUser });
+        if (data?.redeem_type === 'subscription') {
+          const isExtend = data?.grant_action === 'extend';
+          showSuccess(isExtend ? t('套餐续期成功') : t('套餐开通成功'));
+          Modal.success({
+            title: isExtend ? t('套餐续期成功') : t('套餐开通成功'),
+            content: isExtend
+              ? `${t('已成功续期套餐')}: ${data?.plan_title || '-'}`
+              : `${t('已成功开通套餐')}: ${data?.plan_title || '-'}`,
+            centered: true,
+          });
+          await Promise.all([getUserQuota(), getSubscriptionSelf()]);
+        } else {
+          const quota = typeof data === 'number' ? data : Number(data?.quota || 0);
+          showSuccess(t('兑换成功'));
+          Modal.success({
+            title: t('兑换成功'),
+            content: `${t('成功兑换额度')}: ${renderQuota(quota)}`,
+            centered: true,
+          });
+          if (userState.user) {
+            const updatedUser = {
+              ...userState.user,
+              quota: userState.user.quota + quota,
+            };
+            userDispatch({ type: 'login', payload: updatedUser });
+          }
         }
         setRedemptionCode('');
       } else {
@@ -182,7 +196,6 @@ const TopUp = () => {
       setIsSubmitting(false);
     }
   };
-
   const openTopUpLink = () => {
     if (!topUpLink) {
       showError(t('超级管理员未设置充值链接！'));

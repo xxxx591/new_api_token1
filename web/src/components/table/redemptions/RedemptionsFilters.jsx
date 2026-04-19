@@ -1,4 +1,4 @@
-/*
+﻿/*
 Copyright (C) 2025 QuantumNous
 
 This program is free software: you can redistribute it and/or modify
@@ -29,7 +29,6 @@ const RedemptionsFilters = ({
   searching,
   t,
 }) => {
-  // Handle form reset and immediate search
   const formApiRef = useRef(null);
 
   const handleReset = () => {
@@ -66,6 +65,34 @@ const RedemptionsFilters = ({
             size='small'
           />
         </div>
+        <div className='w-full md:w-40'>
+          <Form.Select
+            field='redeemType'
+            noLabel
+            size='small'
+            placeholder={t('类型')}
+            optionList={[
+              { value: '', label: t('全部类型') },
+              { value: 'wallet', label: t('额度充值') },
+              { value: 'subscription', label: t('订阅套餐') },
+            ]}
+          />
+        </div>
+        <div className='w-full md:w-40'>
+          <Form.Select
+            field='statusFilter'
+            noLabel
+            size='small'
+            placeholder={t('状态')}
+            optionList={[
+              { value: '', label: t('全部状态') },
+              { value: 'available', label: t('可用') },
+              { value: 'expired', label: t('已过期') },
+              { value: 'used', label: t('已使用') },
+              { value: 'disabled', label: t('已禁用') },
+            ]}
+          />
+        </div>
         <div className='flex gap-2 w-full md:w-auto'>
           <Button
             type='tertiary'
@@ -91,3 +118,4 @@ const RedemptionsFilters = ({
 };
 
 export default RedemptionsFilters;
+

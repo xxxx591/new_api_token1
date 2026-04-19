@@ -20,7 +20,11 @@ var (
 )
 
 // Redemption errors
-var ErrRedeemFailed = errors.New("redeem.failed")
+var (
+	ErrRedeemFailed                    = errors.New("redeem.failed")
+	ErrSubscriptionManualResetNotAllow = errors.New("subscription.manual_reset_not_allowed")
+	ErrSubscriptionManualResetTooShort = errors.New("subscription.manual_reset_remaining_too_short")
+)
 
 // 2FA errors
 var ErrTwoFANotEnabled = errors.New("2fa not enabled")

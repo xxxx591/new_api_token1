@@ -83,7 +83,7 @@ const renderPlanTitle = (text, record, t) => {
         </Text>
         <Text type='tertiary'>{t('总额度')}</Text>
         {plan?.total_amount > 0 ? (
-          <Tooltip content={`${t('原生额度')}：${plan.total_amount}`}>
+          <Tooltip content={`${t('原生额度')}: ${plan.total_amount}`}>
             <Text>{renderQuota(plan.total_amount)}</Text>
           </Tooltip>
         ) : (
@@ -173,7 +173,7 @@ const renderTotalAmount = (text, record, t) => {
   return (
     <Text type={total > 0 ? 'secondary' : 'tertiary'}>
       {total > 0 ? (
-        <Tooltip content={`${t('原生额度')}：${total}`}>
+        <Tooltip content={`${t('原生额度')}: ${total}`}>
           <span>{renderQuota(total)}</span>
         </Tooltip>
       ) : (
@@ -228,14 +228,20 @@ const renderPaymentConfig = (text, record, t, enableEpay) => {
   );
 };
 
-const renderOperations = (text, record, { openEdit, setPlanEnabled, t }) => {
+const renderOperations = (
+  text,
+  record,
+  { openEdit, openRedemptions, setPlanEnabled, t },
+) => {
   const isEnabled = record?.plan?.enabled;
 
   const handleToggle = () => {
     if (isEnabled) {
       Modal.confirm({
         title: t('确认禁用'),
-        content: t('禁用后用户端不再展示，但历史订单不受影响。是否继续？'),
+        content: t(
+          '禁用后用户端不再展示，但历史订单不会受影响。是否继续？',
+        ),
         centered: true,
         onOk: () => setPlanEnabled(record, false),
       });
@@ -259,6 +265,14 @@ const renderOperations = (text, record, { openEdit, setPlanEnabled, t }) => {
       >
         {t('编辑')}
       </Button>
+      <Button
+        theme='light'
+        type='secondary'
+        size='small'
+        onClick={() => openRedemptions(record)}
+      >
+        {t('兑换码')}
+      </Button>
       {isEnabled ? (
         <Button theme='light' type='danger' size='small' onClick={handleToggle}>
           {t('禁用')}
@@ -280,6 +294,7 @@ const renderOperations = (text, record, { openEdit, setPlanEnabled, t }) => {
 export const getSubscriptionsColumns = ({
   t,
   openEdit,
+  openRedemptions,
   setPlanEnabled,
   enableEpay,
 }) => {
@@ -349,9 +364,14 @@ export const getSubscriptionsColumns = ({
       title: t('操作'),
       dataIndex: 'operate',
       fixed: 'right',
-      width: 160,
+      width: 240,
       render: (text, record) =>
-        renderOperations(text, record, { openEdit, setPlanEnabled, t }),
+        renderOperations(text, record, {
+          openEdit,
+          openRedemptions,
+          setPlanEnabled,
+          t,
+        }),
     },
   ];
 };
